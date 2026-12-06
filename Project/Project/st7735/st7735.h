@@ -123,9 +123,9 @@
   /** @const Command list ST7735B */
   extern const uint8_t INIT_ST7735B[];
   /** @var array Chache memory char index row */
-  unsigned short int cacheMemIndexRow;
+  extern unsigned short int cacheMemIndexRow;
   /** @var array Chache memory char index column */
-  unsigned short int cacheMemIndexCol;
+  extern unsigned short int cacheMemIndexCol;
 
   /** @enum Font sizes */
   enum Size {
