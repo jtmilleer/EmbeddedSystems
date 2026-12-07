@@ -36,6 +36,8 @@
 #include "snake.h"
 #include "st7735/st7735.h"
 
+#include "audio.h"
+
 /* Screen pins */
 #define TFT_RST     PB0
 #define TFT_DC      PB1
@@ -173,6 +175,9 @@ int main(void)
     TCCR0B = (1 << CS02) | (1 << CS00);     /* clk / 1024 */
     OCR0A = TICK_OCR;
 
+    /* Initialize audio */
+    audio_init();
+
     /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0xA0 = landscape, (0, 0) top left */
     ST7735_Init(&lcd);
     new_game(&snake, &food);
@@ -188,9 +193,13 @@ int main(void)
         TIFR0 = (1 << OCF0A);               /* writing 1 clears the flag */
         ticks++;
 
+        /* Update audio trigger countdowns */
+        audio_update();
+
         pressed = read_presses();
         if (was_pressed(pressed, BTN_CENTER)) {
             new_game(&snake, &food);
+            audio_play_start();
             step_wait = 0;
             continue;
         }
@@ -226,6 +235,7 @@ int main(void)
 
         /* The head covers the eaten food, so there's nothing to erase */
         if (eating) {
+            audio_play_food();
             srand(ticks);                   /* how long the player took makes the next spot random */
             food = place_food(&snake);
             fill_cell(food, FOOD_COLOR);

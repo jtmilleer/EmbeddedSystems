@@ -49,7 +49,7 @@ void audio_init(void)
 void audio_play_start(void)
 {
     trigger_on(AUDIO_START);
-    food_timer = TRIGGER_TICKS;
+    start_timer = TRIGGER_TICKS;
 }
 
 void audio_play_food(void)
