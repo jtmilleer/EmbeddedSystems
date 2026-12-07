@@ -61,3 +61,13 @@ void audio_play_game_over(void)
     trigger_on(AUDIO_GAME_OVER);
     game_over_timer = TRIGGER_TICKS;
 }
+
+void audio_start_menu(void)
+{
+    trigger_on(AUDIO_MENU);
+}
+
+void audio_stop_menu(void)
+{
+    trigger_off(AUDIO_MENU);
+}
