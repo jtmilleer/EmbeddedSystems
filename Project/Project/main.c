@@ -86,6 +86,12 @@
 /* The snake takes a step every STEP_TICKS ticks: 20 x 10 ms = one cell every 200 ms */
 #define STEP_TICKS  20
 
+/* Creating finite state machine for game states */
+typedef enum {
+    STATE_MENU,
+    STATE_PLAYING
+} GameState;
+
 static struct signal cs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_CS };
 static struct signal dc = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_DC };
 static struct signal rs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_RST };
@@ -94,6 +100,8 @@ static struct signal bl = { .ddr = &DDRD, .port = &PORTD, .pin = TFT_BL };
 static struct st7735 lcd = { .cs = &cs, .bl = &bl, .dc = &dc, .rs = &rs };
 
 static struct snake snake;
+
+static GameState game_state = STATE_MENU;
 
 
 /* Fills grid cell c with color. */
