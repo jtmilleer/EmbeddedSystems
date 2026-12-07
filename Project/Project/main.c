@@ -134,7 +134,14 @@ static void draw_menu(void)
      /* Start instruction */
     ST7735_SetPosition(20, 84);
     ST7735_DrawString(&lcd, "PRESS START", WHITE, X3);
+}
 
+/* Enter the menu state*/
+static void enter_menu_state(void)
+{
+    game_state = STATE_MENU;
+    draw_menu();
+    audio_start_menu();
 }
 
 /*
