@@ -17,6 +17,13 @@ static uint8_t behind(const struct snake *s, uint8_t i)
 }
 
 
+/* True if a move with this grow flag keeps the tail, so the snake gets longer. */
+static uint8_t keeps_tail(const struct snake *s, uint8_t grow)
+{
+    return grow && s->len < SNAKE_MAX;
+}
+
+
 /* The cell next to c in direction dir. Going below 0 wraps around to 255. */
 static struct cell step(struct cell c, uint8_t dir)
 {
@@ -90,6 +97,26 @@ struct cell snake_ahead(const struct snake *s)
 
 
 /*
+ * True if moving the head to cell to with this grow flag would run into the
+ * body. The tail only counts if it stays put: on a normal move it gets out
+ * of the way in the same step, so following right behind it is fine.
+ */
+uint8_t snake_hits_self(const struct snake *s, struct cell to, uint8_t grow)
+{
+    uint8_t staying = keeps_tail(s, grow) ? s->len : s->len - 1;
+    uint8_t i;
+
+    for (i = 0; i < staying; i++) {
+        struct cell seg = s->body[behind(s, i)];
+
+        if (seg.x == to.x && seg.y == to.y)
+            return 1;
+    }
+    return 0;
+}
+
+
+/*
  * Moves the head to cell to. With grow set (and room left) the tail stays
  * where it is, so the snake is one segment longer straight away, out the
  * back. Otherwise the tail cell is let go: it's copied to *freed and the
@@ -97,7 +124,7 @@ struct cell snake_ahead(const struct snake *s)
  */
 uint8_t snake_move(struct snake *s, struct cell to, uint8_t grow, struct cell *freed)
 {
-    uint8_t keep_tail = grow && s->len < SNAKE_MAX;
+    uint8_t keep_tail = keeps_tail(s, grow);
 
     if (keep_tail)
         s->len++;

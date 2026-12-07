@@ -42,6 +42,7 @@ struct cell snake_head(const struct snake *s);
 uint8_t snake_covers(const struct snake *s, struct cell c);
 void snake_turn(struct snake *s, uint8_t dir);
 struct cell snake_ahead(const struct snake *s);
+uint8_t snake_hits_self(const struct snake *s, struct cell to, uint8_t grow);
 uint8_t snake_move(struct snake *s, struct cell to, uint8_t grow, struct cell *freed);
 
 #endif
