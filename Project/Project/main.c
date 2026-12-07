@@ -2,8 +2,10 @@
  * main.c
  *
  * Shows an X/Y coordinate on a 1.8" ST7735 TFT (160x128, landscape) with a
- * red dot at that spot, and moves both one pixel per button press. Text is
- * drawn with Matiasus' ST7735 library in st7735/ (MIT, see st7735/LICENSE).
+ * red dot at that spot, and moves both one pixel per button press. A green
+ * food square sits somewhere on screen, and when the dot touches it, it's
+ * eaten and a new one shows up elsewhere. Text is drawn with Matiasus'
+ * ST7735 library in st7735/ (MIT, see st7735/LICENSE).
  *
  * Screen wiring:
  *   CS    PB2 (Arduino pin 10)
@@ -64,9 +66,10 @@
 #define ROW_Y_Y     76
 #define ROW_END_X   (VALUE_X + VALUE_W - 1)
 
-/* The dot is a (2 * DOT_R + 1) px square centered on the coordinate */
+/* The dot and the food are (2 * DOT_R + 1) px squares around their coordinate */
 #define DOT_R       1
 #define DOT_COLOR   RED
+#define FOOD_COLOR  0x07E0                  /* green in RGB565 */
 
 /*
  * Button sample tick: Timer0 in CTC mode, 16 MHz / 1024 = 15625 Hz, and
@@ -105,8 +108,8 @@ static void draw_row(uint8_t row_y, char *label, uint8_t n)
     draw_value(row_y, n);
 }
 
-/* Fills the dot around (x, y) with color, clipped at the screen edges. */
-static void fill_dot(uint8_t x, uint8_t y, uint16_t color)
+/* Fills a dot-sized square around (x, y) with color, clipped at the screen edges. */
+static void fill_square(uint8_t x, uint8_t y, uint16_t color)
 {
     uint8_t x0 = x > DOT_R ? x - DOT_R : 0;
     uint8_t x1 = x < SCREEN_W - 1 - DOT_R ? x + DOT_R : SCREEN_W - 1;
@@ -116,11 +119,30 @@ static void fill_dot(uint8_t x, uint8_t y, uint16_t color)
     ST7735_DrawRectangle(&lcd, x0, x1, y0, y1, color);
 }
 
-/* True if a dot at (x, y) reaches into the text row that starts at row_y. */
-static uint8_t dot_hits_row(uint8_t x, uint8_t y, uint8_t row_y)
+/* True if a square at (x, y) reaches into the text row that starts at row_y. */
+static uint8_t square_hits_row(uint8_t x, uint8_t y, uint8_t row_y)
 {
     return x + DOT_R >= LABEL_X && x <= ROW_END_X + DOT_R &&
            y + DOT_R >= row_y && y <= row_y + CHAR_H - 1 + DOT_R;
+}
+
+/* True if squares at (ax, ay) and (bx, by) overlap. */
+static uint8_t squares_touch(uint8_t ax, uint8_t ay, uint8_t bx, uint8_t by)
+{
+    return abs(ax - bx) <= 2 * DOT_R && abs(ay - by) <= 2 * DOT_R;
+}
+
+/*
+ * Picks a random spot for the food: fully on screen, clear of the text so
+ * row redraws never wipe it, and not already touching the dot at (x, y).
+ */
+static void place_food(uint8_t *fx, uint8_t *fy, uint8_t x, uint8_t y)
+{
+    do {
+        *fx = DOT_R + rand() % (SCREEN_W - 2 * DOT_R);
+        *fy = DOT_R + rand() % (SCREEN_H - 2 * DOT_R);
+    } while (square_hits_row(*fx, *fy, ROW_X_Y) || square_hits_row(*fx, *fy, ROW_Y_Y) ||
+             squares_touch(*fx, *fy, x, y));
 }
 
 /* Returns the BTN_* bits that went from released to pressed since the last call. */
@@ -141,6 +163,9 @@ int main(void)
 {
     uint8_t x = START_X;
     uint8_t y = START_Y;
+    uint8_t food_x;
+    uint8_t food_y;
+    uint16_t ticks = 0;
 
     /* Buttons in with pull-ups */
     DDRC &= ~BTN_MASK;
@@ -155,7 +180,9 @@ int main(void)
     ST7735_ClearScreen(&lcd, BLACK);
     draw_row(ROW_X_Y, "X:", x);
     draw_row(ROW_Y_Y, "Y:", y);
-    fill_dot(x, y, DOT_COLOR);
+    place_food(&food_x, &food_y, x, y);
+    fill_square(food_x, food_y, FOOD_COLOR);
+    fill_square(x, y, DOT_COLOR);
 
     for (;;) {
         uint8_t pressed;
@@ -165,6 +192,7 @@ int main(void)
         while (!(TIFR0 & (1 << OCF0A)))
             ;
         TIFR0 = (1 << OCF0A);               /* writing 1 clears the flag */
+        ticks++;
 
         pressed = read_presses();
         if ((pressed & (1 << BTN_UP)) && y > 0)
@@ -186,13 +214,20 @@ int main(void)
         /*
          * Only redraw what changed, redrawing text takes a few ms. Erasing
          * the old dot can bite into text, so a row it touched counts as
-         * changed. The new dot goes last so text never covers it.
+         * changed. The new dot goes last so nothing covers it.
          */
-        fill_dot(old_x, old_y, BLACK);
-        if (x != old_x || dot_hits_row(old_x, old_y, ROW_X_Y))
+        fill_square(old_x, old_y, BLACK);
+        if (x != old_x || square_hits_row(old_x, old_y, ROW_X_Y))
             draw_row(ROW_X_Y, "X:", x);
-        if (y != old_y || dot_hits_row(old_x, old_y, ROW_Y_Y))
+        if (y != old_y || square_hits_row(old_x, old_y, ROW_Y_Y))
             draw_row(ROW_Y_Y, "Y:", y);
-        fill_dot(x, y, DOT_COLOR);
+
+        if (squares_touch(x, y, food_x, food_y)) {
+            fill_square(food_x, food_y, BLACK);
+            srand(ticks);                   /* how long the player took makes the next spot random */
+            place_food(&food_x, &food_y, x, y);
+            fill_square(food_x, food_y, FOOD_COLOR);
+        }
+        fill_square(x, y, DOT_COLOR);
     }
 }
