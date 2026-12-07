@@ -2,13 +2,14 @@
  * main.c
  *
  * A snake on a 1.8" ST7735 TFT (160x128, landscape). The screen is treated
- * as a grid of big pixels (CELL x CELL screen pixels each). The snake moves
- * one cell at a time on its own, in the direction it's pointing, and the
- * buttons turn it. Eating the green food makes the snake one cell longer
- * and puts new food somewhere else. Walls hold the snake in place until it
- * turns, and it can cross its own body, so the game never ends. The snake
- * itself lives in snake.c. Drawing uses Matiasus' ST7735 library in
- * st7735/ (MIT, see st7735/LICENSE).
+ * as a grid of big pixels (CELL x CELL screen pixels each). The game starts
+ * on a menu. Once it's going, the snake moves one cell at a time on its own,
+ * in the direction it's pointing, and the buttons turn it. Eating the green
+ * food makes the snake one cell longer and puts new food somewhere else.
+ * Running into a wall or into its own body ends the game, and the game over
+ * screen shows how much food it ate. The snake itself lives in snake.c and
+ * the sounds in audio.c. Drawing uses Matiasus' ST7735 library in st7735/
+ * (MIT, see st7735/LICENSE).
  *
  * Screen wiring:
  *   CS    PB2 (Arduino pin 10)
@@ -23,7 +24,7 @@
  *   DOWN   PC1 (Arduino pin A1)
  *   LEFT   PC2 (Arduino pin A2)
  *   RIGHT  PC3 (Arduino pin A3)
- *   CENTER PC4 (Arduino pin A4), starts a new game
+ *   START  PC4 (Arduino pin A4), starts a game from the menu, anywhere else goes back to it
  *
  * Most of these screens run their logic at 3.3 V. Check yours: if it has
  * no level shifter, the Uno's 5 V outputs need one or resistor dividers.
@@ -32,6 +33,7 @@
 #include <avr/io.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "snake.h"
 #include "st7735/st7735.h"
@@ -76,6 +78,9 @@
 #define SNAKE_COLOR RED
 #define FOOD_COLOR  0x07E0                  /* green in RGB565 */
 
+/* X3 text is 16 pixels tall, and each character is 10 pixels wide plus a 1-pixel gap */
+#define CHAR_W_X3   11
+
 /*
  * Button sample tick: Timer0 in CTC mode, 16 MHz / 1024 = 15625 Hz, and
  * 156 counts (OCR0A = 155) is 9.98 ms. A button has to read the same on two
@@ -89,7 +94,8 @@
 /* Creating finite state machine for game states */
 typedef enum {
     STATE_MENU,
-    STATE_PLAYING
+    STATE_PLAYING,
+    STATE_GAME_OVER
 } GameState;
 
 static struct signal cs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_CS };
@@ -144,6 +150,34 @@ static void enter_menu_state(void)
     audio_start_menu();
 }
 
+/* Draws str in X3 text, centered across the screen, with its top at row y. */
+static void draw_centered(char *str, uint8_t y, uint16_t color)
+{
+    ST7735_SetPosition((SCREEN_W - strlen(str) * CHAR_W_X3) / 2, y);
+    ST7735_DrawString(&lcd, str, color, X3);
+}
+
+/* Draws the game over screen with the score (food eaten). */
+static void draw_game_over(uint8_t score)
+{
+    char line[12] = "SCORE ";
+
+    utoa(score, line + strlen(line), 10);
+
+    ST7735_ClearScreen(&lcd, BLACK);
+    draw_centered("GAME OVER", 20, SNAKE_COLOR);
+    draw_centered(line, 52, FOOD_COLOR);
+    draw_centered("PRESS START", 84, WHITE);
+}
+
+/* Ends the game: game over sound and screen. Start then goes back to the menu. */
+static void enter_game_over_state(uint8_t score)
+{
+    game_state = STATE_GAME_OVER;
+    audio_play_game_over();
+    draw_game_over(score);
+}
+
 /*
  * True if cell c is on the grid. Stepping off the top or left edge wraps the
  * uint8_t coordinate around to 255, so this one check covers all four walls.
@@ -157,6 +191,12 @@ static uint8_t on_grid(struct cell c)
 static uint8_t head_on_food(struct cell head, struct cell food)
 {
     return head.x == food.x && head.y == food.y;
+}
+
+/* True if moving the head to next ends the game: off the grid or into the body. */
+static uint8_t crashes(const struct snake *s, struct cell next, uint8_t eating)
+{
+    return !on_grid(next) || snake_hits_self(s, next, eating);
 }
 
 /* Picks a random cell for the food that the snake isn't on. */
@@ -220,7 +260,7 @@ int main(void)
     /* Initialize audio */
     audio_init();
 
-    /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0xA0 = landscape, (0, 0) top left */
+    /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0x60 = landscape, (0, 0) top left */
     ST7735_Init(&lcd);
     enter_menu_state();
 
@@ -251,11 +291,17 @@ int main(void)
             continue;
         }
 
+        /* Game over screen stays up until Start goes back to the menu */
+        if (game_state == STATE_GAME_OVER) {
+            if (was_pressed(pressed, BTN_START))
+                enter_menu_state();
+            continue;
+        }
+
         /* Handling pressing the start button when playing */
         if(game_state == STATE_PLAYING) {
             if (was_pressed(pressed, BTN_START)) {
                 enter_menu_state();
-                game_state = STATE_MENU;
                 continue;
             }
         }
@@ -274,17 +320,19 @@ int main(void)
             continue;
         step_wait = 0;
 
-        /* A wall holds the snake in place until it's turned away */
         next = snake_ahead(&snake);
-        if (!on_grid(next))
-            continue;
-
         eating = head_on_food(next, food);
+
+        /* Hitting a wall or the body ends the game */
+        if (crashes(&snake, next, eating)) {
+            enter_game_over_state(snake.len - 1);
+            continue;
+        }
 
         /*
          * Eating keeps the tail where it is, so the snake grows out the back
-         * on this same move. The body can cross itself, so only blank a freed
-         * tail cell if no other segment is still on it.
+         * on this same move. The head can follow right into the cell the tail
+         * just left, so only blank the freed cell if the snake isn't on it.
          */
         if (snake_move(&snake, next, eating, &freed) && !snake_covers(&snake, freed))
             fill_cell(freed, BLACK);
