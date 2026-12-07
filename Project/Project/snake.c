@@ -17,11 +17,27 @@ static uint8_t behind(const struct snake *s, uint8_t i)
 }
 
 
-/* Starts a one-segment snake at start. */
-void snake_init(struct snake *s, struct cell start)
+/* The cell next to c in direction dir. Going below 0 wraps around to 255. */
+static struct cell step(struct cell c, uint8_t dir)
+{
+    if (dir == DIR_UP)
+        c.y--;
+    else if (dir == DIR_DOWN)
+        c.y++;
+    else if (dir == DIR_LEFT)
+        c.x--;
+    else
+        c.x++;
+    return c;
+}
+
+
+/* Starts a one-segment snake at start, pointing in direction dir. */
+void snake_init(struct snake *s, struct cell start, uint8_t dir)
 {
     s->head = 0;
     s->len = 1;
+    s->dir = dir;
     s->body[0] = start;
 }
 
@@ -44,6 +60,32 @@ uint8_t snake_covers(const struct snake *s, struct cell c)
             return 1;
     }
     return 0;
+}
+
+
+/*
+ * Points the snake in direction dir for its next move. Turning straight
+ * back onto the neck (the segment right behind the head) is ignored, like
+ * in classic Snake. Checking the neck instead of the current direction also
+ * catches two quick turns between moves that add up to a U-turn.
+ */
+void snake_turn(struct snake *s, uint8_t dir)
+{
+    if (s->len > 1) {
+        struct cell to = step(snake_head(s), dir);
+        struct cell neck = s->body[behind(s, 1)];
+
+        if (to.x == neck.x && to.y == neck.y)
+            return;
+    }
+    s->dir = dir;
+}
+
+
+/* The cell the head goes into next. It can be off the grid: that's up to the caller. */
+struct cell snake_ahead(const struct snake *s)
+{
+    return step(snake_head(s), s->dir);
 }
 
 

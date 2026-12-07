@@ -2,12 +2,13 @@
  * main.c
  *
  * A snake on a 1.8" ST7735 TFT (160x128, landscape). The screen is treated
- * as a grid of big pixels (CELL x CELL screen pixels each). Each button
- * press moves the head one cell and the body follows. Eating the green food
- * makes the snake one cell longer and puts new food somewhere else. Walls
- * stop the snake and it can cross its own body, so the game never ends.
- * The snake itself lives in snake.c. Drawing uses Matiasus' ST7735 library
- * in st7735/ (MIT, see st7735/LICENSE).
+ * as a grid of big pixels (CELL x CELL screen pixels each). The snake moves
+ * one cell at a time on its own, in the direction it's pointing, and the
+ * buttons turn it. Eating the green food makes the snake one cell longer
+ * and puts new food somewhere else. Walls hold the snake in place until it
+ * turns, and it can cross its own body, so the game never ends. The snake
+ * itself lives in snake.c. Drawing uses Matiasus' ST7735 library in
+ * st7735/ (MIT, see st7735/LICENSE).
  *
  * Screen wiring:
  *   CS    PB2 (Arduino pin 10)
@@ -55,8 +56,8 @@
 #define SCREEN_H    128
 
 /*
- * Size of one big pixel in screen pixels. Positions count cells, so a press
- * moves the dot CELL screen pixels. Values that divide both 160 and 128
+ * Size of one big pixel in screen pixels. Positions count cells, so a step
+ * moves the snake CELL screen pixels. Values that divide both 160 and 128
  * (4, 8, 16) fill the screen exactly.
  */
 #define CELL        8
@@ -80,6 +81,9 @@
  */
 #define TICK_OCR    155
 
+/* The snake takes a step every STEP_TICKS ticks: 20 x 10 ms = one cell every 200 ms */
+#define STEP_TICKS  20
+
 static struct signal cs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_CS };
 static struct signal dc = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_DC };
 static struct signal rs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_RST };
@@ -96,10 +100,13 @@ static void fill_cell(struct cell c, uint16_t color)
     ST7735_DrawRectangle(&lcd, c.x * CELL, c.x * CELL + CELL - 1, c.y * CELL, c.y * CELL + CELL - 1, color);
 }
 
-/* True if next is a different cell than where the head is now. */
-static uint8_t head_moved(struct cell head, struct cell next)
+/*
+ * True if cell c is on the grid. Stepping off the top or left edge wraps the
+ * uint8_t coordinate around to 255, so this one check covers all four walls.
+ */
+static uint8_t on_grid(struct cell c)
 {
-    return head.x != next.x || head.y != next.y;
+    return c.x < GRID_W && c.y < GRID_H;
 }
 
 /* True if the head is on the food's cell. */
@@ -120,13 +127,13 @@ static struct cell place_food(const struct snake *s)
     return food;
 }
 
-/* Clears the screen and starts over with a one-cell snake in the middle. */
+/* Clears the screen and starts over with a one-cell snake in the middle, heading right. */
 static void new_game(struct snake *s, struct cell *food)
 {
     struct cell start = { START_X, START_Y };
 
     ST7735_ClearScreen(&lcd, BLACK);
-    snake_init(s, start);
+    snake_init(s, start, DIR_RIGHT);
     *food = place_food(s);
     fill_cell(*food, FOOD_COLOR);
     fill_cell(start, SNAKE_COLOR);
@@ -152,34 +159,11 @@ static uint8_t was_pressed(uint8_t pressed, uint8_t btn)
     return (pressed & (1 << btn)) != 0;
 }
 
-/* True if the head isn't already on the top row. */
-static uint8_t can_move_up(uint8_t y)
-{
-    return y > 0;
-}
-
-/* True if the head isn't already on the bottom row. */
-static uint8_t can_move_down(uint8_t y)
-{
-    return y < GRID_H - 1;
-}
-
-/* True if the head isn't already in the leftmost column. */
-static uint8_t can_move_left(uint8_t x)
-{
-    return x > 0;
-}
-
-/* True if the head isn't already in the rightmost column. */
-static uint8_t can_move_right(uint8_t x)
-{
-    return x < GRID_W - 1;
-}
-
 int main(void)
 {
     struct cell food;
     uint16_t ticks = 0;
+    uint8_t step_wait = 0;                  /* ticks since the last step */
 
     /* Buttons in with pull-ups */
     DDRC &= ~BTN_MASK;
@@ -196,8 +180,7 @@ int main(void)
     for (;;) {
         uint8_t pressed;
         uint8_t eating;
-        struct cell head = snake_head(&snake);
-        struct cell next = head;
+        struct cell next;
         struct cell freed;
 
         while (!(TIFR0 & (1 << OCF0A)))
@@ -208,20 +191,27 @@ int main(void)
         pressed = read_presses();
         if (was_pressed(pressed, BTN_CENTER)) {
             new_game(&snake, &food);
+            step_wait = 0;
             continue;
         }
 
-        /* One direction per move, so each body cell touches the next along an edge */
-        if (was_pressed(pressed, BTN_UP) && can_move_up(head.y))
-            next.y--;
-        else if (was_pressed(pressed, BTN_DOWN) && can_move_down(head.y))
-            next.y++;
-        else if (was_pressed(pressed, BTN_LEFT) && can_move_left(head.x))
-            next.x--;
-        else if (was_pressed(pressed, BTN_RIGHT) && can_move_right(head.x))
-            next.x++;
+        /* The buttons only turn the snake. It moves on its own below */
+        if (was_pressed(pressed, BTN_UP))
+            snake_turn(&snake, DIR_UP);
+        else if (was_pressed(pressed, BTN_DOWN))
+            snake_turn(&snake, DIR_DOWN);
+        else if (was_pressed(pressed, BTN_LEFT))
+            snake_turn(&snake, DIR_LEFT);
+        else if (was_pressed(pressed, BTN_RIGHT))
+            snake_turn(&snake, DIR_RIGHT);
 
-        if (!head_moved(head, next))
+        if (++step_wait < STEP_TICKS)
+            continue;
+        step_wait = 0;
+
+        /* A wall holds the snake in place until it's turned away */
+        next = snake_ahead(&snake);
+        if (!on_grid(next))
             continue;
 
         eating = head_on_food(next, food);
