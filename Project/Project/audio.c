@@ -78,10 +78,10 @@ void audio_update(void)
 {
     if (start_timer > 0)
     {
-        start_timer--; //each tick is 9.984 ms, so decrement the timer
+        start_timer--; //each tick is 9.984 ms, so decrement the timer. Lasts for 16 ticks, which is approximately 160 ms
         if (start_timer == 0)
         {
-            trigger_off(AUDIO_START);
+            trigger_off(AUDIO_START); // Release the trigger after the timer expires
         }
     }
 
