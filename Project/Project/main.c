@@ -1,9 +1,9 @@
 /*
  * main.c
  *
- * Shows an X/Y coordinate on a 1.8" ST7735 TFT (160x128, landscape) and
- * moves it one pixel per button press. Text is drawn with Matiasus'
- * ST7735 library in st7735/ (MIT, see st7735/LICENSE).
+ * Shows an X/Y coordinate on a 1.8" ST7735 TFT (160x128, landscape) with a
+ * red dot at that spot, and moves both one pixel per button press. Text is
+ * drawn with Matiasus' ST7735 library in st7735/ (MIT, see st7735/LICENSE).
  *
  * Screen wiring:
  *   CS    PB2 (Arduino pin 10)
@@ -62,6 +62,11 @@
 #define VALUE_W     (3 * CHAR_PITCH)
 #define ROW_X_Y     36
 #define ROW_Y_Y     76
+#define ROW_END_X   (VALUE_X + VALUE_W - 1)
+
+/* The dot is a (2 * DOT_R + 1) px square centered on the coordinate */
+#define DOT_R       1
+#define DOT_COLOR   RED
 
 /*
  * Button sample tick: Timer0 in CTC mode, 16 MHz / 1024 = 15625 Hz, and
@@ -92,12 +97,30 @@ static void draw_value(uint8_t row_y, uint8_t n)
     ST7735_DrawString(&lcd, buf, WHITE, X3);
 }
 
-static void draw_labels(void)
+/* Writes the label and value of one row. */
+static void draw_row(uint8_t row_y, char *label, uint8_t n)
 {
-    ST7735_SetPosition(LABEL_X, ROW_X_Y);
-    ST7735_DrawString(&lcd, "X:", WHITE, X3);
-    ST7735_SetPosition(LABEL_X, ROW_Y_Y);
-    ST7735_DrawString(&lcd, "Y:", WHITE, X3);
+    ST7735_SetPosition(LABEL_X, row_y);
+    ST7735_DrawString(&lcd, label, WHITE, X3);
+    draw_value(row_y, n);
+}
+
+/* Fills the dot around (x, y) with color, clipped at the screen edges. */
+static void fill_dot(uint8_t x, uint8_t y, uint16_t color)
+{
+    uint8_t x0 = x > DOT_R ? x - DOT_R : 0;
+    uint8_t x1 = x < SCREEN_W - 1 - DOT_R ? x + DOT_R : SCREEN_W - 1;
+    uint8_t y0 = y > DOT_R ? y - DOT_R : 0;
+    uint8_t y1 = y < SCREEN_H - 1 - DOT_R ? y + DOT_R : SCREEN_H - 1;
+
+    ST7735_DrawRectangle(&lcd, x0, x1, y0, y1, color);
+}
+
+/* True if a dot at (x, y) reaches into the text row that starts at row_y. */
+static uint8_t dot_hits_row(uint8_t x, uint8_t y, uint8_t row_y)
+{
+    return x + DOT_R >= LABEL_X && x <= ROW_END_X + DOT_R &&
+           y + DOT_R >= row_y && y <= row_y + CHAR_H - 1 + DOT_R;
 }
 
 /* Returns the BTN_* bits that went from released to pressed since the last call. */
@@ -130,9 +153,9 @@ int main(void)
     /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0xA0 = landscape, (0, 0) top left */
     ST7735_Init(&lcd);
     ST7735_ClearScreen(&lcd, BLACK);
-    draw_labels();
-    draw_value(ROW_X_Y, x);
-    draw_value(ROW_Y_Y, y);
+    draw_row(ROW_X_Y, "X:", x);
+    draw_row(ROW_Y_Y, "Y:", y);
+    fill_dot(x, y, DOT_COLOR);
 
     for (;;) {
         uint8_t pressed;
@@ -157,10 +180,19 @@ int main(void)
             y = START_Y;
         }
 
-        /* Only redraw what changed, redrawing text takes a few ms */
-        if (x != old_x)
-            draw_value(ROW_X_Y, x);
-        if (y != old_y)
-            draw_value(ROW_Y_Y, y);
+        if (x == old_x && y == old_y)
+            continue;
+
+        /*
+         * Only redraw what changed, redrawing text takes a few ms. Erasing
+         * the old dot can bite into text, so a row it touched counts as
+         * changed. The new dot goes last so text never covers it.
+         */
+        fill_dot(old_x, old_y, BLACK);
+        if (x != old_x || dot_hits_row(old_x, old_y, ROW_X_Y))
+            draw_row(ROW_X_Y, "X:", x);
+        if (y != old_y || dot_hits_row(old_x, old_y, ROW_Y_Y))
+            draw_row(ROW_Y_Y, "Y:", y);
+        fill_dot(x, y, DOT_COLOR);
     }
 }
