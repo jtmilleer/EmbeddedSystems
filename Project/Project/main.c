@@ -1,9 +1,14 @@
 /*
  * main.c
  *
- * Shows an X/Y coordinate on a 1.8" ST7735 TFT (160x128, landscape) and
- * moves it one pixel per button press. Text is drawn with Matiasus'
- * ST7735 library in st7735/ (MIT, see st7735/LICENSE).
+ * A snake on a 1.8" ST7735 TFT (160x128, landscape). The screen is treated
+ * as a grid of big pixels (CELL x CELL screen pixels each). The snake moves
+ * one cell at a time on its own, in the direction it's pointing, and the
+ * buttons turn it. Eating the green food makes the snake one cell longer
+ * and puts new food somewhere else. Walls hold the snake in place until it
+ * turns, and it can cross its own body, so the game never ends. The snake
+ * itself lives in snake.c. Drawing uses Matiasus' ST7735 library in
+ * st7735/ (MIT, see st7735/LICENSE).
  *
  * Screen wiring:
  *   CS    PB2 (Arduino pin 10)
@@ -18,7 +23,7 @@
  *   DOWN   PC1 (Arduino pin A1)
  *   LEFT   PC2 (Arduino pin A2)
  *   RIGHT  PC3 (Arduino pin A3)
- *   CENTER PC4 (Arduino pin A4), jumps back to the middle of the screen
+ *   CENTER PC4 (Arduino pin A4), starts a new game
  *
  * Most of these screens run their logic at 3.3 V. Check yours: if it has
  * no level shifter, the Uno's 5 V outputs need one or resistor dividers.
@@ -28,6 +33,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "snake.h"
 #include "st7735/st7735.h"
 
 /* Screen pins */
@@ -45,23 +51,28 @@
 #define BTN_MASK    ((1 << BTN_UP) | (1 << BTN_DOWN) | (1 << BTN_LEFT) | \
                      (1 << BTN_RIGHT) | (1 << BTN_CENTER))
 
-/* Coordinate range is the visible screen in landscape */
+/* Visible screen in landscape */
 #define SCREEN_W    160
 #define SCREEN_H    128
-#define START_X     (SCREEN_W / 2)
-#define START_Y     (SCREEN_H / 2)
 
 /*
- * Text layout. X3 characters are 10x16 px drawn on an 11 px pitch, so
- * "X: " takes 33 px and a 3-digit value another 33 px.
+ * Size of one big pixel in screen pixels. Positions count cells, so a step
+ * moves the snake CELL screen pixels. Values that divide both 160 and 128
+ * (4, 8, 16) fill the screen exactly.
  */
-#define CHAR_PITCH  11
-#define CHAR_H      16
-#define LABEL_X     20
-#define VALUE_X     (LABEL_X + 3 * CHAR_PITCH)
-#define VALUE_W     (3 * CHAR_PITCH)
-#define ROW_X_Y     36
-#define ROW_Y_Y     76
+#define CELL        8
+#define GRID_W      (SCREEN_W / CELL)
+#define GRID_H      (SCREEN_H / CELL)
+#define START_X     (GRID_W / 2)
+#define START_Y     (GRID_H / 2)
+
+/* place_food() needs a free cell, and a snake shorter than the grid always leaves one */
+#if SNAKE_MAX >= GRID_W * GRID_H
+#error "SNAKE_MAX in snake.h has to be less than the number of cells"
+#endif
+
+#define SNAKE_COLOR RED
+#define FOOD_COLOR  0x07E0                  /* green in RGB565 */
 
 /*
  * Button sample tick: Timer0 in CTC mode, 16 MHz / 1024 = 15625 Hz, and
@@ -70,6 +81,9 @@
  */
 #define TICK_OCR    155
 
+/* The snake takes a step every STEP_TICKS ticks: 20 x 10 ms = one cell every 200 ms */
+#define STEP_TICKS  20
+
 static struct signal cs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_CS };
 static struct signal dc = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_DC };
 static struct signal rs = { .ddr = &DDRB, .port = &PORTB, .pin = TFT_RST };
@@ -77,27 +91,52 @@ static struct signal bl = { .ddr = &DDRD, .port = &PORTD, .pin = TFT_BL };
 
 static struct st7735 lcd = { .cs = &cs, .bl = &bl, .dc = &dc, .rs = &rs };
 
+static struct snake snake;
 
-/* Blanks the value area of one row and writes n there. */
-static void draw_value(uint8_t row_y, uint8_t n)
+
+/* Fills grid cell c with color. */
+static void fill_cell(struct cell c, uint16_t color)
 {
-    char buf[4];
-
-    /* The library only draws the lit pixels, so clear the old number first */
-    ST7735_SetWindow(&lcd, VALUE_X, VALUE_X + VALUE_W - 1, row_y, row_y + CHAR_H - 1);
-    ST7735_SendColor565(&lcd, BLACK, VALUE_W * CHAR_H);
-
-    utoa(n, buf, 10);
-    ST7735_SetPosition(VALUE_X, row_y);
-    ST7735_DrawString(&lcd, buf, WHITE, X3);
+    ST7735_DrawRectangle(&lcd, c.x * CELL, c.x * CELL + CELL - 1, c.y * CELL, c.y * CELL + CELL - 1, color);
 }
 
-static void draw_labels(void)
+/*
+ * True if cell c is on the grid. Stepping off the top or left edge wraps the
+ * uint8_t coordinate around to 255, so this one check covers all four walls.
+ */
+static uint8_t on_grid(struct cell c)
 {
-    ST7735_SetPosition(LABEL_X, ROW_X_Y);
-    ST7735_DrawString(&lcd, "X:", WHITE, X3);
-    ST7735_SetPosition(LABEL_X, ROW_Y_Y);
-    ST7735_DrawString(&lcd, "Y:", WHITE, X3);
+    return c.x < GRID_W && c.y < GRID_H;
+}
+
+/* True if the head is on the food's cell. */
+static uint8_t head_on_food(struct cell head, struct cell food)
+{
+    return head.x == food.x && head.y == food.y;
+}
+
+/* Picks a random cell for the food that the snake isn't on. */
+static struct cell place_food(const struct snake *s)
+{
+    struct cell food;
+
+    do {
+        food.x = rand() % GRID_W;
+        food.y = rand() % GRID_H;
+    } while (snake_covers(s, food));
+    return food;
+}
+
+/* Clears the screen and starts over with a one-cell snake in the middle, heading right. */
+static void new_game(struct snake *s, struct cell *food)
+{
+    struct cell start = { START_X, START_Y };
+
+    ST7735_ClearScreen(&lcd, BLACK);
+    snake_init(s, start, DIR_RIGHT);
+    *food = place_food(s);
+    fill_cell(*food, FOOD_COLOR);
+    fill_cell(start, SNAKE_COLOR);
 }
 
 /* Returns the BTN_* bits that went from released to pressed since the last call. */
@@ -114,10 +153,17 @@ static uint8_t read_presses(void)
     return stable & ~prev;
 }
 
+/* True if btn is one of the buttons in pressed (from read_presses). */
+static uint8_t was_pressed(uint8_t pressed, uint8_t btn)
+{
+    return (pressed & (1 << btn)) != 0;
+}
+
 int main(void)
 {
-    uint8_t x = START_X;
-    uint8_t y = START_Y;
+    struct cell food;
+    uint16_t ticks = 0;
+    uint8_t step_wait = 0;                  /* ticks since the last step */
 
     /* Buttons in with pull-ups */
     DDRC &= ~BTN_MASK;
@@ -129,38 +175,61 @@ int main(void)
 
     /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0xA0 = landscape, (0, 0) top left */
     ST7735_Init(&lcd);
-    ST7735_ClearScreen(&lcd, BLACK);
-    draw_labels();
-    draw_value(ROW_X_Y, x);
-    draw_value(ROW_Y_Y, y);
+    new_game(&snake, &food);
 
     for (;;) {
         uint8_t pressed;
-        uint8_t old_x = x;
-        uint8_t old_y = y;
+        uint8_t eating;
+        struct cell next;
+        struct cell freed;
 
         while (!(TIFR0 & (1 << OCF0A)))
             ;
         TIFR0 = (1 << OCF0A);               /* writing 1 clears the flag */
+        ticks++;
 
         pressed = read_presses();
-        if ((pressed & (1 << BTN_UP)) && y > 0)
-            y--;
-        if ((pressed & (1 << BTN_DOWN)) && y < SCREEN_H - 1)
-            y++;
-        if ((pressed & (1 << BTN_LEFT)) && x > 0)
-            x--;
-        if ((pressed & (1 << BTN_RIGHT)) && x < SCREEN_W - 1)
-            x++;
-        if (pressed & (1 << BTN_CENTER)) {
-            x = START_X;
-            y = START_Y;
+        if (was_pressed(pressed, BTN_CENTER)) {
+            new_game(&snake, &food);
+            step_wait = 0;
+            continue;
         }
 
-        /* Only redraw what changed, redrawing text takes a few ms */
-        if (x != old_x)
-            draw_value(ROW_X_Y, x);
-        if (y != old_y)
-            draw_value(ROW_Y_Y, y);
+        /* The buttons only turn the snake. It moves on its own below */
+        if (was_pressed(pressed, BTN_UP))
+            snake_turn(&snake, DIR_UP);
+        else if (was_pressed(pressed, BTN_DOWN))
+            snake_turn(&snake, DIR_DOWN);
+        else if (was_pressed(pressed, BTN_LEFT))
+            snake_turn(&snake, DIR_LEFT);
+        else if (was_pressed(pressed, BTN_RIGHT))
+            snake_turn(&snake, DIR_RIGHT);
+
+        if (++step_wait < STEP_TICKS)
+            continue;
+        step_wait = 0;
+
+        /* A wall holds the snake in place until it's turned away */
+        next = snake_ahead(&snake);
+        if (!on_grid(next))
+            continue;
+
+        eating = head_on_food(next, food);
+
+        /*
+         * Eating keeps the tail where it is, so the snake grows out the back
+         * on this same move. The body can cross itself, so only blank a freed
+         * tail cell if no other segment is still on it.
+         */
+        if (snake_move(&snake, next, eating, &freed) && !snake_covers(&snake, freed))
+            fill_cell(freed, BLACK);
+
+        /* The head covers the eaten food, so there's nothing to erase */
+        if (eating) {
+            srand(ticks);                   /* how long the player took makes the next spot random */
+            food = place_food(&snake);
+            fill_cell(food, FOOD_COLOR);
+        }
+        fill_cell(next, SNAKE_COLOR);
     }
 }
