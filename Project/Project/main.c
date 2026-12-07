@@ -110,6 +110,36 @@ static uint8_t read_presses(void)
     return stable & ~prev;
 }
 
+/* True if btn is one of the buttons in pressed (from read_presses). */
+static uint8_t was_pressed(uint8_t pressed, uint8_t btn)
+{
+    return (pressed & (1 << btn)) != 0;
+}
+
+/* True if the dot isn't already on the top row. */
+static uint8_t can_move_up(uint8_t y)
+{
+    return y > 0;
+}
+
+/* True if the dot isn't already on the bottom row. */
+static uint8_t can_move_down(uint8_t y)
+{
+    return y < GRID_H - 1;
+}
+
+/* True if the dot isn't already in the leftmost column. */
+static uint8_t can_move_left(uint8_t x)
+{
+    return x > 0;
+}
+
+/* True if the dot isn't already in the rightmost column. */
+static uint8_t can_move_right(uint8_t x)
+{
+    return x < GRID_W - 1;
+}
+
 int main(void)
 {
     uint8_t x = START_X;
@@ -144,15 +174,15 @@ int main(void)
         ticks++;
 
         pressed = read_presses();
-        if ((pressed & (1 << BTN_UP)) && y > 0)
+        if (was_pressed(pressed, BTN_UP) && can_move_up(y))
             y--;
-        if ((pressed & (1 << BTN_DOWN)) && y < GRID_H - 1)
+        if (was_pressed(pressed, BTN_DOWN) && can_move_down(y))
             y++;
-        if ((pressed & (1 << BTN_LEFT)) && x > 0)
+        if (was_pressed(pressed, BTN_LEFT) && can_move_left(x))
             x--;
-        if ((pressed & (1 << BTN_RIGHT)) && x < GRID_W - 1)
+        if (was_pressed(pressed, BTN_RIGHT) && can_move_right(x))
             x++;
-        if (pressed & (1 << BTN_CENTER)) {
+        if (was_pressed(pressed, BTN_CENTER)) {
             x = START_X;
             y = START_Y;
         }
