@@ -49,3 +49,15 @@ void audio_play_start(void)
     trigger_on(AUDIO_START);
     food_timer = TRIGGER_TICKS;
 }
+
+void audio_play_food(void)
+{
+    trigger_on(AUDIO_FOOD);
+    food_timer = TRIGGER_TICKS;
+}
+
+void audio_play_game_over(void)
+{
+    trigger_on(AUDIO_GAME_OVER);
+    game_over_timer = TRIGGER_TICKS;
+}
