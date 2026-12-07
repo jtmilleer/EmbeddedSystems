@@ -1,9 +1,10 @@
 /*
  * main.c
  *
- * Shows an X/Y coordinate on a 1.8" ST7735 TFT (160x128, landscape) with a
- * red dot at that spot, and moves both one pixel per button press. A green
- * food square sits somewhere on screen, and when the dot touches it, it's
+ * Shows a red dot on a 1.8" ST7735 TFT (160x128, landscape) along with its
+ * X/Y coordinate. The screen is treated as a grid of big pixels (CELL x CELL
+ * screen pixels each) and each button press moves the dot one cell. A green
+ * food cell sits somewhere on screen, and when the dot lands on it, it's
  * eaten and a new one shows up elsewhere. Text is drawn with Matiasus'
  * ST7735 library in st7735/ (MIT, see st7735/LICENSE).
  *
@@ -47,11 +48,20 @@
 #define BTN_MASK    ((1 << BTN_UP) | (1 << BTN_DOWN) | (1 << BTN_LEFT) | \
                      (1 << BTN_RIGHT) | (1 << BTN_CENTER))
 
-/* Coordinate range is the visible screen in landscape */
+/* Visible screen in landscape */
 #define SCREEN_W    160
 #define SCREEN_H    128
-#define START_X     (SCREEN_W / 2)
-#define START_Y     (SCREEN_H / 2)
+
+/*
+ * Size of one big pixel in screen pixels. X and Y count cells, so a press
+ * moves the dot CELL screen pixels. Values that divide both 160 and 128
+ * (4, 8, 16) fill the screen exactly.
+ */
+#define CELL        8
+#define GRID_W      (SCREEN_W / CELL)
+#define GRID_H      (SCREEN_H / CELL)
+#define START_X     (GRID_W / 2)
+#define START_Y     (GRID_H / 2)
 
 /*
  * Text layout. X3 characters are 10x16 px drawn on an 11 px pitch, so
@@ -66,8 +76,6 @@
 #define ROW_Y_Y     76
 #define ROW_END_X   (VALUE_X + VALUE_W - 1)
 
-/* The dot and the food are (2 * DOT_R + 1) px squares around their coordinate */
-#define DOT_R       1
 #define DOT_COLOR   RED
 #define FOOD_COLOR  0x07E0                  /* green in RGB565 */
 
@@ -108,41 +116,30 @@ static void draw_row(uint8_t row_y, char *label, uint8_t n)
     draw_value(row_y, n);
 }
 
-/* Fills a dot-sized square around (x, y) with color, clipped at the screen edges. */
-static void fill_square(uint8_t x, uint8_t y, uint16_t color)
+/* Fills grid cell (x, y) with color. */
+static void fill_cell(uint8_t x, uint8_t y, uint16_t color)
 {
-    uint8_t x0 = x > DOT_R ? x - DOT_R : 0;
-    uint8_t x1 = x < SCREEN_W - 1 - DOT_R ? x + DOT_R : SCREEN_W - 1;
-    uint8_t y0 = y > DOT_R ? y - DOT_R : 0;
-    uint8_t y1 = y < SCREEN_H - 1 - DOT_R ? y + DOT_R : SCREEN_H - 1;
-
-    ST7735_DrawRectangle(&lcd, x0, x1, y0, y1, color);
+    ST7735_DrawRectangle(&lcd, x * CELL, x * CELL + CELL - 1, y * CELL, y * CELL + CELL - 1, color);
 }
 
-/* True if a square at (x, y) reaches into the text row that starts at row_y. */
-static uint8_t square_hits_row(uint8_t x, uint8_t y, uint8_t row_y)
+/* True if grid cell (x, y) overlaps the text row that starts at row_y. */
+static uint8_t cell_hits_row(uint8_t x, uint8_t y, uint8_t row_y)
 {
-    return x + DOT_R >= LABEL_X && x <= ROW_END_X + DOT_R &&
-           y + DOT_R >= row_y && y <= row_y + CHAR_H - 1 + DOT_R;
-}
-
-/* True if squares at (ax, ay) and (bx, by) overlap. */
-static uint8_t squares_touch(uint8_t ax, uint8_t ay, uint8_t bx, uint8_t by)
-{
-    return abs(ax - bx) <= 2 * DOT_R && abs(ay - by) <= 2 * DOT_R;
+    return x * CELL + CELL - 1 >= LABEL_X && x * CELL <= ROW_END_X &&
+           y * CELL + CELL - 1 >= row_y && y * CELL <= row_y + CHAR_H - 1;
 }
 
 /*
- * Picks a random spot for the food: fully on screen, clear of the text so
- * row redraws never wipe it, and not already touching the dot at (x, y).
+ * Picks a random cell for the food. It stays clear of the text, so row
+ * redraws never wipe it, and off the dot's cell at (x, y).
  */
 static void place_food(uint8_t *fx, uint8_t *fy, uint8_t x, uint8_t y)
 {
     do {
-        *fx = DOT_R + rand() % (SCREEN_W - 2 * DOT_R);
-        *fy = DOT_R + rand() % (SCREEN_H - 2 * DOT_R);
-    } while (square_hits_row(*fx, *fy, ROW_X_Y) || square_hits_row(*fx, *fy, ROW_Y_Y) ||
-             squares_touch(*fx, *fy, x, y));
+        *fx = rand() % GRID_W;
+        *fy = rand() % GRID_H;
+    } while (cell_hits_row(*fx, *fy, ROW_X_Y) || cell_hits_row(*fx, *fy, ROW_Y_Y) ||
+             (*fx == x && *fy == y));
 }
 
 /* Returns the BTN_* bits that went from released to pressed since the last call. */
@@ -181,8 +178,8 @@ int main(void)
     draw_row(ROW_X_Y, "X:", x);
     draw_row(ROW_Y_Y, "Y:", y);
     place_food(&food_x, &food_y, x, y);
-    fill_square(food_x, food_y, FOOD_COLOR);
-    fill_square(x, y, DOT_COLOR);
+    fill_cell(food_x, food_y, FOOD_COLOR);
+    fill_cell(x, y, DOT_COLOR);
 
     for (;;) {
         uint8_t pressed;
@@ -197,11 +194,11 @@ int main(void)
         pressed = read_presses();
         if ((pressed & (1 << BTN_UP)) && y > 0)
             y--;
-        if ((pressed & (1 << BTN_DOWN)) && y < SCREEN_H - 1)
+        if ((pressed & (1 << BTN_DOWN)) && y < GRID_H - 1)
             y++;
         if ((pressed & (1 << BTN_LEFT)) && x > 0)
             x--;
-        if ((pressed & (1 << BTN_RIGHT)) && x < SCREEN_W - 1)
+        if ((pressed & (1 << BTN_RIGHT)) && x < GRID_W - 1)
             x++;
         if (pressed & (1 << BTN_CENTER)) {
             x = START_X;
@@ -216,18 +213,18 @@ int main(void)
          * the old dot can bite into text, so a row it touched counts as
          * changed. The new dot goes last so nothing covers it.
          */
-        fill_square(old_x, old_y, BLACK);
-        if (x != old_x || square_hits_row(old_x, old_y, ROW_X_Y))
+        fill_cell(old_x, old_y, BLACK);
+        if (x != old_x || cell_hits_row(old_x, old_y, ROW_X_Y))
             draw_row(ROW_X_Y, "X:", x);
-        if (y != old_y || square_hits_row(old_x, old_y, ROW_Y_Y))
+        if (y != old_y || cell_hits_row(old_x, old_y, ROW_Y_Y))
             draw_row(ROW_Y_Y, "Y:", y);
 
-        if (squares_touch(x, y, food_x, food_y)) {
-            fill_square(food_x, food_y, BLACK);
+        /* The dot covers the eaten food, so there's nothing to erase */
+        if (x == food_x && y == food_y) {
             srand(ticks);                   /* how long the player took makes the next spot random */
             place_food(&food_x, &food_y, x, y);
-            fill_square(food_x, food_y, FOOD_COLOR);
+            fill_cell(food_x, food_y, FOOD_COLOR);
         }
-        fill_square(x, y, DOT_COLOR);
+        fill_cell(x, y, DOT_COLOR);
     }
 }
