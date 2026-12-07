@@ -11,7 +11,9 @@
 #define AUDIO_MASK ((1 << AUDIO_START) | (1 << AUDIO_FOOD) | (1 << AUDIO_GAME_OVER) | (1 << AUDIO_MENU))
 
 
-/* 16 ticks x 9.984 ms = approximately 160 ms */
+/* 16 ticks x 9.984 ms = approximately 160 ms 
+   Audio FX board need pins to be held low for approximately
+   125 ms. 160ms give plenty of time to account for this */
 #define TRIGGER_TICKS 16
 
 /* Software countdowns */
@@ -70,4 +72,34 @@ void audio_start_menu(void)
 void audio_stop_menu(void)
 {
     trigger_off(AUDIO_MENU);
+}
+
+void audio_update(void)
+{
+    if (start_timer > 0)
+    {
+        start_timer--; //each tick is 9.984 ms, so decrement the timer
+        if (start_timer == 0)
+        {
+            trigger_off(AUDIO_START);
+        }
+    }
+
+    if (food_timer > 0)
+    {
+        food_timer--;
+        if (food_timer == 0)
+        {
+            trigger_off(AUDIO_FOOD);
+        }
+    }
+
+    if (game_over_timer > 0)
+    {
+        game_over_timer--;
+        if (game_over_timer == 0)
+        {
+            trigger_off(AUDIO_GAME_OVER);
+        }
+    }
 }
