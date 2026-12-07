@@ -222,7 +222,7 @@ int main(void)
 
     /* Pins, SPI at 8 MHz, reset and init list. MADCTL 0xA0 = landscape, (0, 0) top left */
     ST7735_Init(&lcd);
-    new_game(&snake, &food);
+    enter_menu_state();
 
     for (;;) {
         uint8_t pressed;
@@ -239,11 +239,25 @@ int main(void)
         audio_update();
 
         pressed = read_presses();
-        if (was_pressed(pressed, BTN_START)) {
-            new_game(&snake, &food);
-            audio_play_start();
-            step_wait = 0;
+        /* Handling pressing the start button when on Main Menu */
+        if(game_state == STATE_MENU) {
+            if (was_pressed(pressed, BTN_START)) {
+                audio_stop_menu();
+                new_game(&snake, &food);
+                audio_play_start();
+                step_wait = 0;
+                game_state = STATE_PLAYING;
+            }
             continue;
+        }
+
+        /* Handling pressing the start button when playing */
+        if(game_state == STATE_PLAYING) {
+            if (was_pressed(pressed, BTN_START)) {
+                enter_menu_state();
+                game_state = STATE_MENU;
+                continue;
+            }
         }
 
         /* The buttons only turn the snake. It moves on its own below */
