@@ -140,6 +140,12 @@
     <Compile Include="main.c">
       <SubType>compile</SubType>
     </Compile>
+    <Compile Include="snake.c">
+      <SubType>compile</SubType>
+    </Compile>
+    <Compile Include="snake.h">
+      <SubType>compile</SubType>
+    </Compile>
     <Folder Include="st7735" />
     <Compile Include="st7735\st7735.c">
       <SubType>compile</SubType>
