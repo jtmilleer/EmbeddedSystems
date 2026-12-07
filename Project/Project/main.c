@@ -49,9 +49,9 @@
 #define BTN_DOWN    PC1
 #define BTN_LEFT    PC2
 #define BTN_RIGHT   PC3
-#define BTN_CENTER  PC4
+#define BTN_START   PC4
 #define BTN_MASK    ((1 << BTN_UP) | (1 << BTN_DOWN) | (1 << BTN_LEFT) | \
-                     (1 << BTN_RIGHT) | (1 << BTN_CENTER))
+                     (1 << BTN_RIGHT) | (1 << BTN_START))
 
 /* Visible screen in landscape */
 #define SCREEN_W    160
@@ -108,6 +108,33 @@ static GameState game_state = STATE_MENU;
 static void fill_cell(struct cell c, uint16_t color)
 {
     ST7735_DrawRectangle(&lcd, c.x * CELL, c.x * CELL + CELL - 1, c.y * CELL, c.y * CELL + CELL - 1, color);
+}
+
+/**
+ * Draws the main menu screen.
+ */
+static void draw_menu(void)
+{
+    ST7735_ClearScreen(&lcd, BLACK);
+
+    /* Draw the title "SNAKE" at the top of the screen */
+    ST7735_SetPosition(53,15);
+    ST7735_DrawString(&lcd, "SNAKE", FOOD_COLOR, X3);
+
+    /*Drawing snake on menu screen*/
+    ST7735_DrawRectangle(&lcd, 32, 63, 40, 47, SNAKE_COLOR);
+
+    ST7735_DrawRectangle(&lcd, 56, 63, 48, 63, SNAKE_COLOR);
+
+    ST7735_DrawRectangle(&lcd, 64, 103, 56, 63, SNAKE_COLOR);
+
+    /* Decorative food */
+    ST7735_DrawRectangle(&lcd, 120, 127, 56, 63, FOOD_COLOR);
+
+     /* Start instruction */
+    ST7735_SetPosition(20, 84);
+    ST7735_DrawString(&lcd, "PRESS START", WHITE, X3);
+
 }
 
 /*
@@ -205,7 +232,7 @@ int main(void)
         audio_update();
 
         pressed = read_presses();
-        if (was_pressed(pressed, BTN_CENTER)) {
+        if (was_pressed(pressed, BTN_START)) {
             new_game(&snake, &food);
             audio_play_start();
             step_wait = 0;
