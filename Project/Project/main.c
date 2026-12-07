@@ -283,6 +283,7 @@ int main(void)
         if(game_state == STATE_MENU) {
             if (was_pressed(pressed, BTN_START)) {
                 audio_stop_menu();
+                srand(ticks);               /* time spent on the menu makes even the first food random */
                 new_game(&snake, &food);
                 audio_play_start();
                 step_wait = 0;
