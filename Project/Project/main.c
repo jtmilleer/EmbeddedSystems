@@ -87,13 +87,25 @@ static void fill_cell(uint8_t x, uint8_t y, uint16_t color)
     ST7735_DrawRectangle(&lcd, x * CELL, x * CELL + CELL - 1, y * CELL, y * CELL + CELL - 1, color);
 }
 
+/* True if the dot at (x, y) is in a different cell than (old_x, old_y). */
+static uint8_t dot_moved(uint8_t x, uint8_t y, uint8_t old_x, uint8_t old_y)
+{
+    return x != old_x || y != old_y;
+}
+
+/* True if the dot at (x, y) is on the food's cell (food_x, food_y). */
+static uint8_t dot_on_food(uint8_t x, uint8_t y, uint8_t food_x, uint8_t food_y)
+{
+    return x == food_x && y == food_y;
+}
+
 /* Picks a random cell for the food that isn't the dot's cell at (x, y). */
 static void place_food(uint8_t *fx, uint8_t *fy, uint8_t x, uint8_t y)
 {
     do {
         *fx = rand() % GRID_W;
         *fy = rand() % GRID_H;
-    } while (*fx == x && *fy == y);
+    } while (dot_on_food(x, y, *fx, *fy));
 }
 
 /* Returns the BTN_* bits that went from released to pressed since the last call. */
@@ -187,13 +199,13 @@ int main(void)
             y = START_Y;
         }
 
-        if (x == old_x && y == old_y)
+        if (!dot_moved(x, y, old_x, old_y))
             continue;
 
         fill_cell(old_x, old_y, BLACK);
 
         /* The dot covers the eaten food, so there's nothing to erase */
-        if (x == food_x && y == food_y) {
+        if (dot_on_food(x, y, food_x, food_y)) {
             srand(ticks);                   /* how long the player took makes the next spot random */
             place_food(&food_x, &food_y, x, y);
             fill_cell(food_x, food_y, FOOD_COLOR);
