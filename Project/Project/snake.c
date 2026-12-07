@@ -22,7 +22,6 @@ void snake_init(struct snake *s, struct cell start)
 {
     s->head = 0;
     s->len = 1;
-    s->grow = 0;
     s->body[0] = start;
 }
 
@@ -48,25 +47,15 @@ uint8_t snake_covers(const struct snake *s, struct cell c)
 }
 
 
-/* Makes the snake one segment longer on its next move. */
-void snake_grow(struct snake *s)
-{
-    s->grow++;
-}
-
-
 /*
- * Moves the head to cell to. If a grow is pending (and there's room) the
- * tail stays put and the snake gets longer. Otherwise the tail cell is let
- * go: it's copied to *freed and the function returns 1, so the caller can
- * erase it.
+ * Moves the head to cell to. With grow set (and room left) the tail stays
+ * where it is, so the snake is one segment longer straight away, out the
+ * back. Otherwise the tail cell is let go: it's copied to *freed and the
+ * function returns 1, so the caller can erase it.
  */
-uint8_t snake_move(struct snake *s, struct cell to, struct cell *freed)
+uint8_t snake_move(struct snake *s, struct cell to, uint8_t grow, struct cell *freed)
 {
-    uint8_t keep_tail = s->grow > 0 && s->len < SNAKE_MAX;
-
-    if (s->grow > 0)
-        s->grow--;
+    uint8_t keep_tail = grow && s->len < SNAKE_MAX;
 
     if (keep_tail)
         s->len++;

@@ -31,13 +31,11 @@ struct snake {
     struct cell body[SNAKE_MAX];    /* ring buffer, body[head] is the head */
     uint8_t head;                   /* index of the head in body[] */
     uint8_t len;                    /* segments in use, 1 to SNAKE_MAX */
-    uint8_t grow;                   /* moves still to come that keep the tail */
 };
 
 void snake_init(struct snake *s, struct cell start);
 struct cell snake_head(const struct snake *s);
 uint8_t snake_covers(const struct snake *s, struct cell c);
-void snake_grow(struct snake *s);
-uint8_t snake_move(struct snake *s, struct cell to, struct cell *freed);
+uint8_t snake_move(struct snake *s, struct cell to, uint8_t grow, struct cell *freed);
 
 #endif

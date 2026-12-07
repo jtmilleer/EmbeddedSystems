@@ -195,6 +195,7 @@ int main(void)
 
     for (;;) {
         uint8_t pressed;
+        uint8_t eating;
         struct cell head = snake_head(&snake);
         struct cell next = head;
         struct cell freed;
@@ -223,13 +224,18 @@ int main(void)
         if (!head_moved(head, next))
             continue;
 
-        /* The body can cross itself, so only blank the old tail if no other segment is on it */
-        if (snake_move(&snake, next, &freed) && !snake_covers(&snake, freed))
+        eating = head_on_food(next, food);
+
+        /*
+         * Eating keeps the tail where it is, so the snake grows out the back
+         * on this same move. The body can cross itself, so only blank a freed
+         * tail cell if no other segment is still on it.
+         */
+        if (snake_move(&snake, next, eating, &freed) && !snake_covers(&snake, freed))
             fill_cell(freed, BLACK);
 
         /* The head covers the eaten food, so there's nothing to erase */
-        if (head_on_food(next, food)) {
-            snake_grow(&snake);
+        if (eating) {
             srand(ticks);                   /* how long the player took makes the next spot random */
             food = place_food(&snake);
             fill_cell(food, FOOD_COLOR);
