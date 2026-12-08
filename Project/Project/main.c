@@ -52,6 +52,8 @@
 #define BTN_LEFT    PC2
 #define BTN_RIGHT   PC3
 #define BTN_START   PC4
+
+/* One bit set per button pin (0001 1111) */
 #define BTN_MASK    ((1 << BTN_UP) | (1 << BTN_DOWN) | (1 << BTN_LEFT) | \
                      (1 << BTN_RIGHT) | (1 << BTN_START))
 
@@ -228,13 +230,13 @@ static uint8_t read_presses(void)
 {
     static uint8_t last_sample;
     static uint8_t stable;
-    uint8_t sample = ~PINC & BTN_MASK;      /* pressed reads low */
+    uint8_t sample = ~PINC & BTN_MASK;      /* pressed reads low: flip, keep button bits */
     uint8_t prev = stable;
 
     if (sample == last_sample)
         stable = sample;
     last_sample = sample;
-    return stable & ~prev;
+    return stable & ~prev;                  /* pressed now and not before */
 }
 
 /* True if btn is one of the buttons in pressed (from read_presses). */
@@ -243,19 +245,35 @@ static uint8_t was_pressed(uint8_t pressed, uint8_t btn)
     return (pressed & (1 << btn)) != 0;
 }
 
+static void buttons_init(void)
+{
+    DDRC &= ~BTN_MASK;                      /* clear button bits: inputs */
+    PORTC |= BTN_MASK;                      /* set button bits: pull-ups on */
+}
+
+static void tick_init(void)
+{
+    OCR0A = TICK_OCR;
+    TCCR0A = (1 << WGM01);                  /* only WGM01 set: CTC */
+    TCCR0B = (1 << CS02) | (1 << CS00);     /* CS0 bits = 101: set prescaler to be clk / 1024 */
+}
+
+/* Waits for the next tick. */
+static void wait_for_tick(void)
+{
+    while (!(TIFR0 & (1 << OCF0A)))         /* wait until the OCF0A bit is set, OCF0A being set means timer has reached OCR0A */
+        ;
+    TIFR0 = (1 << OCF0A);                   /* writing a 1 to OCF0A clears it */
+}
+
 int main(void)
 {
     struct cell food;
     uint16_t ticks = 0;
     uint8_t step_wait = 0;                  /* ticks since the last step */
 
-    /* Buttons in with pull-ups */
-    DDRC &= ~BTN_MASK;
-    PORTC |= BTN_MASK;
-
-    TCCR0A = (1 << WGM01);                  /* CTC, top = OCR0A */
-    TCCR0B = (1 << CS02) | (1 << CS00);     /* clk / 1024 */
-    OCR0A = TICK_OCR;
+    buttons_init();
+    tick_init();
 
     /* Initialize audio */
     audio_init();
@@ -270,9 +288,7 @@ int main(void)
         struct cell next;
         struct cell freed;
 
-        while (!(TIFR0 & (1 << OCF0A)))
-            ;
-        TIFR0 = (1 << OCF0A);               /* writing 1 clears the flag */
+        wait_for_tick();
         ticks++;
 
         /* Update audio trigger countdowns */
@@ -317,7 +333,7 @@ int main(void)
         else if (was_pressed(pressed, BTN_RIGHT))
             snake_queue_turn(&snake, DIR_RIGHT);
 
-        if (++step_wait < STEP_TICKS)
+        if (++step_wait < STEP_TICKS) // wait until the snake's next move
             continue;
         step_wait = 0;
 
