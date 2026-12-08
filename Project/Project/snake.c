@@ -45,6 +45,7 @@ void snake_init(struct snake *s, struct cell start, uint8_t dir)
     s->head = 0;
     s->len = 1;
     s->dir = dir;
+    s->nturns = 0;
     s->body[0] = start;
 }
 
@@ -70,22 +71,61 @@ uint8_t snake_covers(const struct snake *s, struct cell c)
 }
 
 
-/*
- * Points the snake in direction dir for its next move. Turning straight
- * back onto the neck (the segment right behind the head) is ignored, like
- * in classic Snake. Checking the neck instead of the current direction also
- * catches two quick turns between moves that add up to a U-turn.
- */
-void snake_turn(struct snake *s, uint8_t dir)
+/* True if heading in direction dir would put the head straight back onto the neck. */
+static uint8_t into_neck(const struct snake *s, uint8_t dir)
 {
-    if (s->len > 1) {
-        struct cell to = step(snake_head(s), dir);
-        struct cell neck = s->body[behind(s, 1)];
+    struct cell to, neck;
 
-        if (to.x == neck.x && to.y == neck.y)
-            return;
+    if (s->len < 2)
+        return 0;
+    to = step(snake_head(s), dir);
+    neck = s->body[behind(s, 1)];
+    return to.x == neck.x && to.y == neck.y;
+}
+
+
+/*
+ * Queues a turn for an upcoming move, so two quick presses between moves
+ * (like Up then Left to double back) both count, one move each. A press the
+ * same as the direction already planned adds nothing, and presses past
+ * TURN_QUEUE are dropped.
+ */
+void snake_queue_turn(struct snake *s, uint8_t dir)
+{
+    uint8_t planned = s->nturns ? s->turns[s->nturns - 1] : s->dir;
+
+    if (dir == planned || s->nturns == TURN_QUEUE)
+        return;
+    s->turns[s->nturns++] = dir;
+}
+
+
+/*
+ * Points the snake for its next move. Call once per move, before
+ * snake_ahead(). Queued turns are taken oldest first until one turns the
+ * snake. One that goes nowhere new is skipped, and so is one straight back
+ * onto the neck (the segment right behind the head), like in classic Snake.
+ * Checking against the neck when the turn is taken, not when it was
+ * pressed, means two queued turns can never add up to a U-turn.
+ */
+void snake_take_turn(struct snake *s)
+{
+    uint8_t used = 0;
+    uint8_t i;
+
+    while (used < s->nturns) {
+        uint8_t dir = s->turns[used++];
+
+        if (dir != s->dir && !into_neck(s, dir)) {
+            s->dir = dir;
+            break;
+        }
     }
-    s->dir = dir;
+
+    /* Slide the turns still waiting to the front */
+    for (i = used; i < s->nturns; i++)
+        s->turns[i - used] = s->turns[i];
+    s->nturns -= used;
 }
 
 

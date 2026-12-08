@@ -307,20 +307,21 @@ int main(void)
             }
         }
 
-        /* The buttons only turn the snake. It moves on its own below */
+        /* The buttons only queue turns. The snake takes one per move below */
         if (was_pressed(pressed, BTN_UP))
-            snake_turn(&snake, DIR_UP);
+            snake_queue_turn(&snake, DIR_UP);
         else if (was_pressed(pressed, BTN_DOWN))
-            snake_turn(&snake, DIR_DOWN);
+            snake_queue_turn(&snake, DIR_DOWN);
         else if (was_pressed(pressed, BTN_LEFT))
-            snake_turn(&snake, DIR_LEFT);
+            snake_queue_turn(&snake, DIR_LEFT);
         else if (was_pressed(pressed, BTN_RIGHT))
-            snake_turn(&snake, DIR_RIGHT);
+            snake_queue_turn(&snake, DIR_RIGHT);
 
         if (++step_wait < STEP_TICKS)
             continue;
         step_wait = 0;
 
+        snake_take_turn(&snake);
         next = snake_ahead(&snake);
         eating = head_on_food(next, food);
 
